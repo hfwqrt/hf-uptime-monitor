@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Fire a harmless test alert and fail this run to verify email/ntfy delivery'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: read
@@ -16,8 +25,25 @@ jobs:
       - name: Check live HolyFamily endpoints
         env:
           ALERT_URL: ${{ secrets.ALERT_URL }}
+          TEST_ALERT: ${{ inputs.test_alert || 'false' }}
         run: |
           set -uo pipefail
+          if [ "$TEST_ALERT" = "true" ]; then
+            msg="[TEST] ICGC outside-in uptime alert verification (no real outage)"
+            echo "::error::$msg"
+            if [ -n "${ALERT_URL:-}" ]; then
+              curl -s -m 10 \
+                -H "Title: [TEST] ICGC uptime alert test" \
+                -H "Priority: default" \
+                -d "$msg" \
+                "$ALERT_URL" >/dev/null || true
+              echo "Sent test alert to ALERT_URL."
+            else
+              echo "ALERT_URL secret is empty."
+            fi
+            exit 1
+          fi
+
           URLS=(
             "https://icgchft.com"
             "https://icgchft.com/health"
