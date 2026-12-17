@@ -1,0 +1,56 @@
+name: Outside-In Uptime Monitor
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check live HolyFamily endpoints
+        env:
+          ALERT_URL: ${{ secrets.ALERT_URL }}
+        run: |
+          set -uo pipefail
+          URLS=(
+            "https://icgchft.com"
+            "https://icgchft.com/health"
+            "https://test.icgchft.com"
+            "https://test.icgchft.com/health"
+            "https://crm.icgchft.com"
+            "https://live.icgchft.com"
+          )
+
+          failed=()
+          for url in "${URLS[@]}"; do
+            code=$(curl -sS -L -m 15 -o /dev/null -w '%{http_code}' "$url" || echo "000")
+            if [ "$code" != "200" ]; then
+              echo "First attempt failed for $url (HTTP $code); retrying in 5s..."
+              sleep 5
+              code=$(curl -sS -L -m 15 -o /dev/null -w '%{http_code}' "$url" || echo "000")
+            fi
+            echo "$url -> HTTP $code"
+            if [ "$code" != "200" ]; then
+              failed+=("$url=$code")
+            fi
+          done
+
+          if [ "${#failed[@]}" -gt 0 ]; then
+            msg="Outside-in uptime check failed: ${failed[*]}"
+            echo "::error::$msg"
+            if [ -n "${ALERT_URL:-}" ]; then
+              curl -s -m 10 \
+                -H "Title: ICGC site outage (outside-in)" \
+                -H "Priority: urgent" \
+                -d "$msg" \
+                "$ALERT_URL" >/dev/null || true
+            fi
+            exit 1
+          fi
+          echo "All 6 live endpoints returned HTTP 200."
